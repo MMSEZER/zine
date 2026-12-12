@@ -400,7 +400,7 @@ footer button{background:none;border:0;color:#6b5a45;text-decoration:underline;c
         </div>
       </div>
 
-      <div id="ver" style="text-align:center;font-size:10px;opacity:.45;margin-top:4px">sürüm 12.12.26-f</div>
+      <div id="ver" style="text-align:center;font-size:10px;opacity:.45;margin-top:4px">sürüm 12.12.26-g</div>
       <div class="start-foot" id="st-foot">PC & Telefon ortak bulut + yerel kayıt aktif</div>
 
       <svg class="start-bg-svg" viewBox="0 0 400 220" preserveAspectRatio="none" aria-hidden="true">
@@ -1023,6 +1023,7 @@ function applyMeta(meta){
   if(meta.admin && meta.admin.user && meta.admin.pass) DB.admin = { user: String(meta.admin.user).toLowerCase(), pass: normAdm(String(meta.admin.pass)) };
   DB.news = typeof meta.news === "string" ? meta.news : "";
   DB.chatClearedAt = Math.max(DB.chatClearedAt || 0, Number(meta.chatClearedAt) || 0);
+  DB.chat = mergeChat(DB.chat, [], DB.chatClearedAt);
   DB.event = meta.event && meta.event.until ? meta.event : null;
   DB.gift = meta.gift && meta.gift.id ? meta.gift : null;
 }
@@ -1499,7 +1500,22 @@ function lobbyStatus(){
   const txt = LOBBY.ok ? (ku ? "🟢 Girêdayî" : "🟢 Canlı") : ((ku ? "🔴 Girêdan tune" : "🔴 Bağlanamadı") + (LOBBY.err ? " (" + LOBBY.err + ")" : "") + " ↻");
   if(el.textContent !== txt) el.textContent = txt;
 }
+let PUBQ = Promise.resolve(true);
 function lobbyPublish(kind, obj, tries = 3){
+  if(cloudBase()){
+    if(kind !== "chat") return Promise.resolve(true);
+    PUBQ = PUBQ.then(async () => {
+      for(let i = 0; i < tries; i++){
+        try{
+          if(obj.t === "clear") await cf("chat", { method: "DELETE" });
+          else await cf("chat", { method: "POST", body: JSON.stringify(obj) });
+          return true;
+        }catch(e){ await new Promise(r => setTimeout(r, 1200)); }
+      }
+      return false;
+    });
+    return PUBQ;
+  }
   return fetch(`${NTFY}/${lobbyTopic(kind)}`, { method:"POST", body: JSON.stringify(obj) })
     .then(r => { if(!r.ok) throw new Error("http " + r.status); return true; })
     .catch(() => {
@@ -1542,6 +1558,7 @@ function handleLobbyEvent(kind, ev){
 }
 function lobbyOpen(kind){
   const slot = kind;
+  if(cloudBase()) return; /* Firebase varken ntfy kullanılmaz (429 sınırı) */
   try{ if(LOBBY.es[slot]) LOBBY.es[slot].close(); }catch(e){}
   LOBBY.es[slot] = null;
   if(!LOBBY.on || !window.EventSource) return;
@@ -1563,7 +1580,29 @@ function lobbyOpen(kind){
 }
 /* Yedek/ek yol: aralıklı sorgu. Bazı mobil ağlar SSE akışını tamponlar;
    bu sorgu o durumda da mesajların gelmesini sağlar. */
+/* Firebase sohbeti: yeni mesajları anahtar sırasıyla çeker (istek sınırı sorunu yok) */
+async function fbPoll(){
+  if(!LOBBY.on) return;
+  const qs = "orderBy=%22%24key%22&" + (LOBBY.fbKey ? "startAt=%22" + encodeURIComponent(LOBBY.fbKey) + "%22" : "limitToLast=40");
+  const ctrl = new AbortController(), tid = setTimeout(() => ctrl.abort(), 9000);
+  try{
+    const r = await fetch(cloudUrl("chat") + "?" + qs, { signal: ctrl.signal, cache: "no-store" });
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if(d && typeof d === "object"){
+      Object.keys(d).sort().forEach(k => {
+        if(LOBBY.fbKey && k <= LOBBY.fbKey) return;
+        LOBBY.fbKey = k;
+        const m = d[k];
+        if(m && m.t === "chat" && m.id != null && m.text) addIncomingChat({ id: m.id, user: m.user, text: m.text, time: m.time, adm: !!m.adm });
+      });
+    }
+    LOBBY.ok = true; LOBBY.err = ""; lobbyStatus();
+  }catch(e){ LOBBY.ok = false; LOBBY.err = errHint(e); lobbyStatus(); }
+  finally{ clearTimeout(tid); }
+}
 async function lobbyPoll(kind){
+  if(cloudBase()){ if(kind === "chat") fbPoll(); return; }
   if(!LOBBY.on) return;
   const sinceVal = kind === "chat" ? LOBBY.lastId : LOBBY.lastPresId;
   try{
@@ -1590,12 +1629,14 @@ function lobbyTick(){
   if(!LOBBY.on || document.hidden) return;
   const open = $("lobby-modal").classList.contains("open");
   LOBBY.seen++;
+  if(cloudBase()){ if(open || LOBBY.seen % 4 === 0) fbPoll(); return; }
   if(open){ lobbyPoll("chat"); if(LOBBY.seen % 3 === 0) lobbyPoll("pres"); }
   else if(LOBBY.seen % 4 === 0){ lobbyPoll("chat"); }
 }
 function lobbyBeat(){
   if(!LOBBY.on || !currentUser || !$("start-screen").classList.contains("hide")) return;
   LOBBY.pres[currentUser] = { ts: Date.now(), coin: Math.floor(G.coin) };
+  if(cloudBase()) return; /* çevrimiçi durumu sunucu senkronu zaten yazıyor */
   lobbyPublish("pres", { t:"hb", user: currentUser, coin: Math.floor(G.coin), ts: Date.now() }, 1).then(ok => { if(!ok && !LOBBY.err){ LOBBY.err = "gönderilemiyor"; lobbyStatus(); } });
 }
 function lobbyStart(force){
@@ -1605,6 +1646,11 @@ function lobbyStartInner(force){
   const key = lobbyTopic("chat");
   if(LOBBY.on && LOBBY.key === key && !force){ return; }
   lobbyStop();
+  if(cloudBase()){
+    LOBBY.on = true; LOBBY.key = key; LOBBY.fbKey = ""; LOBBY.pres = {};
+    clearInterval(LOBBY.poll); LOBBY.poll = setInterval(lobbyTick, 3000);
+    fbPoll(); lobbyStatus(); return;
+  }
   LOBBY.on = true; LOBBY.key = key; LOBBY.lastId = "2h"; LOBBY.pres = {};
   lobbyOpen("chat"); lobbyOpen("pres");
   clearInterval(LOBBY.hb); LOBBY.hb = setInterval(lobbyBeat, 40000);
@@ -2233,7 +2279,7 @@ setInterval(() => {
   const inGame = $("start-screen").classList.contains("hide");
   const wide = $("lobby-modal").classList.contains("open") || $("admin-modal").classList.contains("open");
   if(inGame && !wide) pullLight();
-  else if(syncTick % 3 === 0) pullCloudDB();
+  else if(syncTick % (wide ? 2 : 3) === 0) pullCloudDB();
 }, 6000);
 
 document.addEventListener("visibilitychange", () => { if(document.hidden) persistDB(true); });
