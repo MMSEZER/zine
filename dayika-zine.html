@@ -400,7 +400,7 @@ footer button{background:none;border:0;color:#6b5a45;text-decoration:underline;c
         </div>
       </div>
 
-      <div id="ver" style="text-align:center;font-size:10px;opacity:.45;margin-top:4px">sürüm 12.12.26-e</div>
+      <div id="ver" style="text-align:center;font-size:10px;opacity:.45;margin-top:4px">sürüm 12.12.26-f</div>
       <div class="start-foot" id="st-foot">PC & Telefon ortak bulut + yerel kayıt aktif</div>
 
       <svg class="start-bg-svg" viewBox="0 0 400 220" preserveAspectRatio="none" aria-hidden="true">
@@ -961,7 +961,7 @@ let DB = loadLocalDB();
 /* ---------- SUNUCU (Firebase Realtime Database, REST) ----------
    Hesaplar artık cihazda değil sunucuda tutulur: farklı IP / ağ / cihazdan giriş ve kayıt çalışır.
    Adresi ☁ düğmesiyle girebilir, ?db=ADRES ile paylaşabilir veya aşağıya yazabilirsin. */
-const DEFAULT_CLOUD_URL = ""; /* örn: "https://PROJE-default-rtdb.europe-west1.firebasedatabase.app" */
+const DEFAULT_CLOUD_URL = "https://dayika-zine-default-rtdb.firebaseio.com"; /* örn: "https://PROJE-default-rtdb.europe-west1.firebasedatabase.app" */
 const cleanUrl = v => { v = String(v || "").trim().replace(/\.json$/, ""); if(!v) return ""; if(!/^https?:\/\//.test(v)) v = "https://" + v; try{ return new URL(v).origin; }catch(e){ return ""; } };
 try{ const q = new URLSearchParams(location.search).get("db"); if(q && cleanUrl(q)) store.set("dz-cloud", cleanUrl(q)); }catch(e){}
 const cloudBase = () => cleanUrl(store.get("dz-cloud") || DEFAULT_CLOUD_URL || "");
